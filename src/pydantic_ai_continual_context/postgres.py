@@ -1,5 +1,7 @@
 """PostgreSQL storage for immutable tool output."""
 
+from __future__ import annotations
+
 import json
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager

@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import sys
 from pathlib import Path
 
@@ -13,6 +15,7 @@ from pydantic_ai.messages import (
 from pydantic_ai.models import override_allow_model_requests
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
+from pydantic_ai_continual_context._tree import LEAF, RECORDS, Record
 from pydantic_ai_continual_context.archive import ArchiveEntry, SQLiteArchive
 from pydantic_ai_continual_context.replay import (
     SCOPE,
@@ -71,6 +74,50 @@ async def test_stored_but_unlinked_output_is_not_recall(tmp_path: Path) -> None:
     await archive.save(SCOPE, [ArchiveEntry(text=output)])
     evidence = await _evidence([], archive, synthetic=True, probes=())
     assert evidence.first_output == "missing"
+
+
+@pytest.mark.asyncio
+async def test_inline_and_lcm_probes_stay_within_one_record(tmp_path: Path) -> None:
+    archive = SQLiteArchive(tmp_path / "archive.db")
+    records = [
+        Record(role="assistant", text="first\nabc"),
+        Record(role="assistant", text="def second"),
+    ]
+    probes = (records[0].text, records[1].text, "abcdef", "abc\ndef", LEAF)
+    inline = ModelResponse(parts=[TextPart(record.text) for record in records])
+    before = await _evidence([inline], archive, synthetic=False, probes=probes)
+    assert before.probes == ["inline", "inline", "missing", "missing", "missing"]
+
+    leaf = ArchiveEntry(text=LEAF + RECORDS.dump_json(records).decode())
+    await archive.save(SCOPE, [leaf])
+    handle = ModelResponse(parts=[TextPart(f"[context_read ref={leaf.ref}]")])
+    after = await _evidence([handle], archive, synthetic=False, probes=probes)
+    assert after.probes == ["via_ref", "via_ref", "missing", "missing", "missing"]
+
+
+@pytest.mark.asyncio
+async def test_plain_tool_results_match_across_pages_but_not_references(
+    tmp_path: Path,
+) -> None:
+    archive = SQLiteArchive(tmp_path / "archive.db")
+    first = ArchiveEntry(text="validation passed\n" * 360 + "abc")
+    second = ArchiveEntry(text="def second")
+    await archive.save(SCOPE, [first, second])
+    history: list[ModelMessage] = [
+        ModelRequest(
+            parts=[
+                ToolReturnPart("check", f'context_read(ref="{entry.ref}")', call)
+                for entry, call in ((first, "one"), (second, "two"))
+            ]
+        )
+    ]
+    evidence = await _evidence(
+        history,
+        archive,
+        synthetic=False,
+        probes=(first.text, second.text, "abcdef", "abc\ndef"),
+    )
+    assert evidence.probes == ["via_ref", "via_ref", "missing", "missing"]
 
 
 @pytest.mark.parametrize(

@@ -1,5 +1,7 @@
 """Immutable tool output, addressed independently of the active history."""
 
+from __future__ import annotations
+
 import asyncio
 import sqlite3
 from collections.abc import Generator, Sequence
@@ -12,7 +14,7 @@ from typing import Annotated, Protocol
 from pydantic import BaseModel, Field, NonNegativeInt
 from pydantic.dataclasses import dataclass as validated
 
-type ContentRef = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+ContentRef = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 
 class ArchiveEntry(BaseModel, frozen=True, extra="forbid", strict=True):
@@ -79,13 +81,13 @@ class SQLiteArchive:
             pass
         # Run schema discovery outside the write transaction. Otherwise two
         # readers can deadlock while trying to upgrade their shared locks.
-        with closing(sqlite3.connect(self.path, autocommit=True)) as db:
+        with closing(sqlite3.connect(self.path)) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS context_pages (
                 user_id TEXT NOT NULL, conversation_id TEXT NOT NULL,
                 ref TEXT NOT NULL, page INTEGER NOT NULL, body TEXT NOT NULL,
                 PRIMARY KEY (user_id, conversation_id, ref, page)
             ) WITHOUT ROWID""")
-            db.autocommit = False
+            db.commit()
             with db:
                 yield db
 

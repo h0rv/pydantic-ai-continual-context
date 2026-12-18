@@ -10,6 +10,7 @@ from pydantic_ai.capabilities import (
     CompactionThreshold,
 )
 from pydantic_ai.models import Model
+from pydantic_ai.tools import AgentDepsT as Deps
 from pydantic_ai_harness.compaction import SlidingWindowCompaction
 
 from pydantic_ai_continual_context.archive import Archive, SQLiteArchive
@@ -17,7 +18,7 @@ from pydantic_ai_continual_context.capability import RecoverableToolResults
 from pydantic_ai_continual_context.lcm import HierarchicalCompaction
 from pydantic_ai_continual_context.transparent import TransparentCompaction
 
-type Strategy = Literal["recoverable", "transparent", "lcm", "native"]
+Strategy = Literal["recoverable", "transparent", "lcm", "native"]
 
 
 class CompactionTuning(BaseModel, frozen=True, strict=True, extra="forbid"):
@@ -46,7 +47,7 @@ class CompactionTuning(BaseModel, frozen=True, strict=True, extra="forbid"):
         description="Number of summaries to combine at each LCM level.",
     )
 
-    def build[Deps](
+    def build(
         self,
         *,
         archive: Archive | Path,
@@ -94,7 +95,7 @@ class CompactionTuning(BaseModel, frozen=True, strict=True, extra="forbid"):
         )
 
 
-def continual_context[Deps](
+def continual_context(
     *,
     archive: Archive | Path,
     strategy: Strategy = "recoverable",

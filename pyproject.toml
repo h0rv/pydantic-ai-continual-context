@@ -1,9 +1,9 @@
 [project]
 name = "pydantic-ai-continual-context"
 version = "0.1.0"
-description = "Context compaction and recoverable conversation history for Pydantic AI agents."
+description = "A Pydantic AI Harness capability for context compaction and retrieval."
 readme = "README.md"
-requires-python = ">=3.15"
+requires-python = ">=3.11"
 dependencies = [
     "pydantic>=2.14.4",
     "pydantic-ai-harness>=0.82.0",

@@ -20,6 +20,7 @@ from pydantic_ai.messages import (
     ToolReturnPart,
     UserPromptPart,
 )
+from pydantic_ai.tools import AgentDepsT as Deps
 from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai_harness.compaction import estimate_token_count
 
@@ -125,7 +126,7 @@ def _prune(
 
 
 @dataclass(kw_only=True)
-class TransparentCompaction[Deps](AbstractCapability[Deps]):
+class TransparentCompaction(AbstractCapability[Deps]):
     """Keep dialogue verbatim and replace completed tool exchanges with signatures."""
 
     archive: Archive

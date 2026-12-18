@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import asyncio
 import stat
 from pathlib import Path
@@ -28,9 +30,13 @@ async def test_concurrent_replay_and_paging(tmp_path: Path) -> None:
         for _ in range(16):
             group.create_task(FileArchive(root).save(scope, outputs))
     (directory,) = root.iterdir()
-    assert {p.name for p in directory.iterdir()} == {ref, reference("")}
+    assert {p.name for p in directory.iterdir()} == {
+        f"{ref}.0",
+        f"{ref}.1",
+        f"{reference('')}.0",
+    }
     assert stat.S_IMODE(directory.stat().st_mode) == 0o700
-    assert stat.S_IMODE((directory / ref).stat().st_mode) == 0o600
+    assert stat.S_IMODE((directory / f"{ref}.0").stat().st_mode) == 0o600
     assert await archive.read(scope, ref) == Page(text[:PAGE_SIZE], 1)
     assert await archive.read(scope, ref, 1) == Page(text[PAGE_SIZE:], None)
     assert await archive.read(scope, reference("")) == Page("", None)
@@ -56,9 +62,11 @@ async def test_scoped_deletion_and_unsafe_references(tmp_path: Path) -> None:
         assert await archive.read(other, f"../{directory.name}/{ref}") is None
         await archive.delete(other)
         assert await archive.read(owner, ref) == Page("same", None)
-    (directory / "unrelated").touch()
+    keep = {"unrelated", ".pending-keep", ref, f"{ref}.01", f"{ref}.0.bak"}
+    for name in keep:
+        (directory / name).touch()
     await archive.delete(owner)
-    assert (directory / "unrelated").exists()
+    assert {p.name for p in directory.iterdir()} == keep
     assert await archive.read(owner, ref) is None
 
 
@@ -70,6 +78,32 @@ async def test_failed_publish_leaves_no_output(tmp_path: Path) -> None:
     assert not list(tmp_path.glob("*/*"))
 
 
+async def test_interrupted_save_and_page_integrity(tmp_path: Path) -> None:
+    archive = FileArchive(tmp_path)
+    scope = Scope("chat")
+    entry = ArchiveEntry(text="𐐀" * (2 * PAGE_SIZE))
+    ref = entry.ref
+    await archive.save(scope, [entry])
+    (directory,) = tmp_path.iterdir()
+    first, last = directory / f"{ref}.0", directory / f"{ref}.1"
+    assert await archive.read(scope, ref, 1) == Page(entry.text[:PAGE_SIZE], None)
+    first.unlink()
+    original = last.read_bytes()
+    for corrupt in (original[:32] + b"0" + original[33:], original + b"x"):
+        last.write_bytes(corrupt)
+        with pytest.raises(OSError, match="reference"):
+            await archive.read(scope, ref, 1)
+        with pytest.raises(OSError, match="reference"):
+            await archive.save(scope, [entry])
+        assert await archive.read(scope, ref) is None
+    last.write_bytes(original)
+    await archive.save(scope, [entry])
+    assert await archive.read(scope, ref) == Page(entry.text[:PAGE_SIZE], 1)
+    first.write_bytes(original)
+    with pytest.raises(OSError, match="reference"):
+        await archive.read(scope, ref)
+
+
 async def test_corruption_and_symlinks_fail_closed(tmp_path: Path) -> None:
     archive = FileArchive(tmp_path / "archive")
     scope = Scope("chat")
@@ -77,7 +111,7 @@ async def test_corruption_and_symlinks_fail_closed(tmp_path: Path) -> None:
     ref = entry.ref
     await archive.save(scope, [entry])
     (directory,) = archive.root.iterdir()
-    dest = directory / ref
+    dest = directory / f"{ref}.0"
     dest.write_bytes(b"corrupt")
     with pytest.raises(OSError, match="reference"):
         await archive.save(scope, [entry])

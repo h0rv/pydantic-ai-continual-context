@@ -1,10 +1,11 @@
 """Content addressed links. Leaves point to transcripts; parents point to ordered child links."""
 
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, TypeAdapter
 from pydantic_ai import RunContext
+from pydantic_ai.tools import AgentDepsT as Deps
 from pydantic_ai.toolsets import FunctionToolset
 
 from pydantic_ai_continual_context.archive import Archive, ContentRef, Scope, reference
@@ -17,9 +18,30 @@ class Link(BaseModel, frozen=True, extra="forbid", strict=True):
     summary: Annotated[str, Field(min_length=1, max_length=4096)]
 
 
+Role = Literal["user", "assistant", "call", "result"]
+
+
+class Record(BaseModel, frozen=True, extra="forbid", strict=True):
+    role: Role
+    text: str
+    tool: str | None = None
+    call_id: str | None = None
+    outcome: str | None = None
+
+
+LEAF = "continual-context/records/1\n"
+RECORDS = TypeAdapter(list[Record])
 LINKS = TypeAdapter(list[Link])
 BRANCH = "continual-context/children/1\n"
 ROOTS = "continual-context/roots/1"
+
+
+def source_texts(source: str) -> list[str]:
+    if source.startswith(LEAF):
+        return [
+            record.text for record in RECORDS.validate_json(source.removeprefix(LEAF))
+        ]
+    return [source]
 
 
 def describe(links: list[Link]) -> str:
@@ -30,6 +52,7 @@ def describe(links: list[Link]) -> str:
 
 
 class Hit(BaseModel, frozen=True):
+    role: Role
     ref: ContentRef
     excerpt: str
 
@@ -63,7 +86,7 @@ class _Reader:
         return None
 
 
-def tree_tools[Deps](archive: Archive) -> FunctionToolset[Deps]:
+def tree_tools(archive: Archive) -> FunctionToolset[Deps]:
     tools: FunctionToolset[Deps] = archive_toolset(archive)
 
     @tools.tool
@@ -103,18 +126,24 @@ def tree_tools[Deps](archive: Archive) -> FunctionToolset[Deps]:
             elif source.startswith(BRANCH):
                 children = LINKS.validate_json(source.removeprefix(BRANCH))
                 stack.extend(child.ref for child in children)
-            else:
-                end = len(source)
-                while (index := source.rfind(query, 0, end)) >= 0:
-                    if len(hits) == 5:
-                        return SearchResult(hits=hits, incomplete=True)
-                    hits.append(
-                        Hit(
-                            ref=current,
-                            excerpt=source[max(0, index - 120) : index + 280],
+            elif source.startswith(LEAF):
+                for record in reversed(
+                    RECORDS.validate_json(source.removeprefix(LEAF))
+                ):
+                    end = len(record.text)
+                    while (index := record.text.rfind(query, 0, end)) >= 0:
+                        if len(hits) == 5:
+                            return SearchResult(hits=hits, incomplete=True)
+                        hits.append(
+                            Hit(
+                                role=record.role,
+                                ref=current,
+                                excerpt=record.text[max(0, index - 120) : index + 280],
+                            )
                         )
-                    )
-                    end = index
+                        end = index
+            else:
+                incomplete = True
         return SearchResult(hits=hits, incomplete=incomplete or bool(stack))
 
     return tools

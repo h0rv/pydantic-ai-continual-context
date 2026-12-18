@@ -1,31 +1,38 @@
 # Store tool output in PostgreSQL
 
-Install the `postgres` extra with `uv add 'pydantic-ai-continual-context[postgres]'`. In a checkout, run `uv sync --extra postgres` instead.
+Run `uv sync --extra postgres` in a checkout. To install it in another project, use:
+
+```sh
+uv add 'pydantic-ai-continual-context[postgres] @ git+https://github.com/h0rv/pydantic-ai-continual-context.git'
+```
 
 Your application owns the asyncpg pool. Keep it open while the agent can save or read results.
 
 ```python
 import asyncpg
 
-from pydantic_ai_continual_context.capability import RecoverableToolResults
+from pydantic_ai import Agent
+from pydantic_ai_continual_context import continual_context
 from pydantic_ai_continual_context.postgres import PostgresArchive
 
 
-async def configure(pool: asyncpg.Pool) -> RecoverableToolResults:
+async def configure(pool: asyncpg.Pool) -> Agent[None, str]:
     archive = PostgresArchive(pool)
     await archive.create_schema()
-    return RecoverableToolResults(archive=archive)
+    return Agent(capabilities=[continual_context(archive=archive)])
 ```
 
 `create_schema()` creates the `context_pages` table in the current PostgreSQL schema. You can call it more than once. If you run it during deployment, the application role only needs schema usage and permission to select, insert and delete rows. Use the same trusted `search_path` on every connection. The archive does not create tables during reads or writes.
 
 `await archive.save(scope, outputs)` accepts a `Sequence[ArchiveEntry]`. Each frozen Pydantic model computes its own `ref` from the SHA256 digest of its text. The whole batch commits together or rolls back. PostgreSQL serializes saves and deletes for the same scope with a transaction advisory lock. A repeated save leaves existing pages unchanged.
 
-To save and read an entry directly, use the same scope for both calls.
+To use `PostgresArchive` directly, pass the same scope to both calls. This example assumes you have an open pool and have already created the table.
 
 ```python
 from pydantic_ai_continual_context.archive import ArchiveEntry, Scope
+from pydantic_ai_continual_context.postgres import PostgresArchive
 
+archive = PostgresArchive(pool)
 scope = Scope(conversation_id="reports", user_id="sam")
 entry = ArchiveEntry(text="Report submitted")
 await archive.save(scope, (entry,))

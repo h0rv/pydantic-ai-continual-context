@@ -10,7 +10,7 @@ From this project's root, start Pax with the package installed in the same envir
 uv run --extra pax pax
 ```
 
-For a separate installation, run `uv tool install --python 3.15 --with . 'pydantic-ai-pax==0.82.0'` from the project root instead. If you already use a different Pax installation, make sure it can import `pydantic_ai_continual_context.pax` before using the saved settings there.
+For a separate installation, run `uv tool install --with . 'pydantic-ai-pax==0.82.0'` from the project root instead. If you already use a different Pax installation, make sure it can import `pydantic_ai_continual_context.pax` before using the saved settings there.
 
 In the Pax prompt, enter:
 

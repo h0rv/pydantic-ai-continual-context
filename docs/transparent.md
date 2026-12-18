@@ -6,16 +6,14 @@ Use `TransparentCompaction` when you want to keep the exact words of a conversat
 from pathlib import Path
 
 from pydantic_ai import Agent
-from pydantic_ai.capabilities import CompactionThreshold
-from pydantic_ai_continual_context import SQLiteArchive
-from pydantic_ai_continual_context.transparent import TransparentCompaction
+from pydantic_ai_continual_context import continual_context
 
 agent = Agent(
-    "openai:gpt-5-mini",
     capabilities=[
-        CompactionThreshold(tokens=50_000),
-        TransparentCompaction(
-            archive=SQLiteArchive(Path("context.db")),
+        continual_context(
+            archive=Path.home() / "context.db",
+            strategy="transparent",
+            threshold_tokens=50_000,
             keep_turns=2,
             min_clear_tokens=1024,
         ),
@@ -23,7 +21,7 @@ agent = Agent(
 )
 ```
 
-`CompactionThreshold` asks for compaction during a run. You can also call `await agent.compact_history(history, conversation_id="report", user_id="sam")` yourself. Save the returned `all_messages()` and use the same conversation and user IDs when you resume.
+In this example, the agent requests compaction once the estimated prompt exceeds 50,000 tokens. You can also call `await agent.compact_history(history, conversation_id="report", user_id="sam")` yourself. Save the returned `all_messages()` and use the same conversation and user IDs when you resume.
 
 ## What stays in the prompt
 

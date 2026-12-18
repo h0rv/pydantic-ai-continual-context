@@ -39,6 +39,8 @@ For an export, pass `history=messages` and `probes=("receipt 42", "cancel releas
 
 `structural_checks` compares the history immediately before and after each attempt. `first_output` checks the entire first result, not just its receipt. `original` and `reversal` check the exact decision sentences. `inline` means the text remains in history. `via_ref` means the replay found it by following visible references and verifying archived pages against their hashes. `missing` means neither check found it. These checks do not show whether a model will find the evidence or follow the latest instruction.
 
+A probe must match within one visible message part or one archived record. A match can span pages of the same result. If one result ends in `abc` and another starts with `def`, neither `abcdef` nor `abc\ndef` matches, even when LCM stores both results in the same leaf.
+
 `compactions` counts accepted compactions. `latency_ms` times the compaction call, excluding evidence checks. `estimated_input_tokens_saved` measures the change in estimated history size for one subsequent request. It is not a bill. `stub_summary_calls` and `stub_estimated_input_tokens` show the extra summarization work across checkpoints. They exclude any later retrieval costs.
 
 ## Optional continuation check

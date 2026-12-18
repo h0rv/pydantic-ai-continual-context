@@ -1,12 +1,18 @@
 # Pydantic AI Continual Context
 
-Keep earlier evidence available when a conversation outgrows the model window. If an agent submitted a report and later needs the receipt, it can read the archived response instead of submitting the report again.
+This Pydantic AI Harness capability lets agents retrieve earlier tool results without repeating an action. For example, an agent can look up a receipt without submitting the report again.
 
-This is an independent, experimental library for Pydantic AI and Pax. The default strategy uses SQLite and makes no extra model calls.
+By default, the capability saves older results in SQLite and replaces them with references. The agent can call `context_read` to retrieve the original text. Compaction requires no extra model calls in this mode.
 
-## Pydantic AI
+## Use with Pydantic AI
 
-From a project using Python 3.15, install the local checkout with `uv add /path/to/pydantic-ai-continual-context`. Add one capability to your agent:
+Install from GitHub with Python 3.11 or newer.
+
+```sh
+uv add git+https://github.com/h0rv/pydantic-ai-continual-context.git
+```
+
+Add one capability to your agent.
 
 ```python
 from pathlib import Path
@@ -20,37 +26,11 @@ agent = Agent(
 )
 ```
 
-Supply your model and tools as usual. Save the conversation with Pydantic AI and retain its `conversation_id` and `user_id` when resuming. The archive stores removed text, not the active session.
+Supply your model and tools as usual. Save the conversation separately. Reuse the same `conversation_id` and `user_id` when you resume it, or the references will not resolve.
 
-## Choose a strategy
+## Use with Pax
 
-| `strategy` | What stays in context | What can be recovered |
-| --- | --- | --- |
-| `recoverable` (default) | Dialogue, calls, the last three results and references for older results | Earlier tool output through `context_read` |
-| [`transparent`](docs/transparent.md) | Dialogue in its original roles, recent turns and short descriptions of old calls | Tool output and long arguments through `context_read` |
-| [`lcm`](docs/lcm.md) | Recent turns and a hierarchy of summaries | Source transcripts through `context_expand`, `context_search` and `context_read` |
-| `native` | The Harness sliding window targeting half the threshold | No archive. This is a comparison baseline, not provider compaction. |
-
-`threshold_tokens` defaults to 32,000. It requests compaction but does not guarantee the result fits the model window. `keep_turns` protects completed turns in addition to the current one. Use a consistent strategy for a conversation. Switching can make older references unavailable.
-
-```python
-from pathlib import Path
-
-from pydantic_ai_continual_context import CompactionTuning
-
-settings = CompactionTuning(threshold_tokens=24_000, keep_turns=2, fanout=4)
-context = settings.build(
-    archive=Path.home() / "reports.sqlite3",
-    strategy="lcm",
-    summary_model="openai:gpt-5-mini",
-)
-```
-
-Pass `context` in `Agent(capabilities=[context])`. LCM requires a configured provider and sends earlier conversation content to the summary model. Summaries can be wrong. Check original evidence before acting.
-
-## Pax
-
-From this checkout, run `uv run --extra pax pax`. In Pax:
+From a checkout, run `uv run --extra pax pax`. Enter these commands in Pax:
 
 ```text
 /plugins disable compaction
@@ -58,24 +38,32 @@ From this checkout, run `uv run --extra pax pax`. In Pax:
 /plugins configure continual_context
 ```
 
-This affects ordinary sessions. The web orchestrator uses its own sliding window. [Pax setup, limitations and removal](docs/pax.md).
+The plugin works in ordinary sessions. The web orchestrator still uses its own sliding window. See [Pax setup and removal](docs/pax.md).
 
-## Storage
+## Choose a strategy
 
-Pass a `Path` for SQLite or supply an archive instance. [Local files, S3 and GCS](docs/objects.md) use immutable files or objects. [PostgreSQL](docs/postgres.md) uses an application owned pool. Install only the extras you need: `postgres`, `s3`, `gcs` or `pax`.
+Pass `strategy` to `continual_context`. Start with `recoverable` if tool results take up most of your context.
 
-* The application must authorize conversation and user IDs. References are hashes, not credentials. A fork with a new ID cannot read the original archive.
-* Keep the archive private, outside the agent workspace. Text is not redacted or encrypted by this library. The archive cannot restore earlier truncation or hidden reasoning.
-* Writes finish before a compaction returns references. An abandoned attempt can leave unused entries. Once all writers have stopped, remove a conversation with `await archive.delete(Scope(conversation_id, user_id))`.
+| Strategy | What the agent keeps |
+| --- | --- |
+| `recoverable` (default) | The dialogue and tool calls stay intact. The agent keeps the last three results and can retrieve older ones. |
+| [`transparent`](docs/transparent.md) | The agent keeps the exact dialogue but replaces older tool exchanges with short descriptions and references. |
+| [`lcm`](docs/lcm.md) | The agent keeps recent turns and summaries it can expand to read the original text. You must supply a `summary_model`. |
+| `native` | The Harness keeps a sliding window and discards older history without archiving it. Use this for comparison. |
 
-## Evaluate
+Compaction starts at `threshold_tokens` (32,000 by default). This is a trigger, not a hard limit. Use the [replay tool](docs/replay.md) to compare strategies on the same conversation before you switch.
 
-```sh
-uv run python -m pydantic_ai_continual_context.replay
-uv run python -m pydantic_ai_continual_context.replay --history messages.json --probe 'cancel release'
-```
+## Storage and privacy
 
-The default replay compares four strategies on the same 12 synthetic turns, including a reversed decision. It checks whether evidence is inline, reachable through a reference, or missing. This is not a model accuracy score. [Replay exports, tune parameters, or run an optional live continuation](docs/replay.md).
+Pass a `Path` for SQLite. See the setup guides for [local files and cloud storage](docs/objects.md) and [PostgreSQL](docs/postgres.md). Keep the archive private and outside the agent's workspace. Your application must authorize access to each conversation. The library does not redact or encrypt the text.
+
+## Design references
+
+[LCM: Lossless Context Management](https://arxiv.org/abs/2605.04050) describes how to link summaries to the original messages. Our `lcm` strategy uses that approach. [lossless-claw](https://github.com/Martian-Engineering/lossless-claw) implements it for OpenClaw.
+
+[Wait... what was I doing?](https://arxiv.org/abs/2611.38421) compares compaction methods in Pi. We adapted its approach to keeping dialogue intact for `transparent`.
+
+[Useful Memories Become Faulty When Continuously Updated by LLMs](https://arxiv.org/abs/2605.12978) reports that repeated rewrites can make memory less useful. We keep the original text so the agent can check a summary against its source.
 
 ## Development
 
@@ -88,4 +76,4 @@ uv run --no-sync ty check
 uv build
 ```
 
-PostgreSQL tests require `CONTINUAL_CONTEXT_TEST_POSTGRES_DSN` pointing to a disposable database. Cloud tests use SDK stubs. Tests do not require model credentials.
+Set `CONTINUAL_CONTEXT_TEST_POSTGRES_DSN` to run the database tests against a disposable PostgreSQL database. Cloud tests use SDK stubs. Tests need no model credentials.

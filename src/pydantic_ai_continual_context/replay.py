@@ -1,5 +1,7 @@
 """Replay synthetic or exported history. Exports are always offline."""
 
+from __future__ import annotations
+
 import argparse
 import asyncio
 import re
@@ -26,7 +28,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai_harness.compaction import estimate_token_count
 
-from pydantic_ai_continual_context._tree import BRANCH, LINKS
+from pydantic_ai_continual_context._tree import BRANCH, LINKS, source_texts
 from pydantic_ai_continual_context.archive import (
     Archive,
     Scope,
@@ -45,7 +47,7 @@ SCOPE = Scope("replay")
 ORIGINAL = "Deploy to cedar."
 REVERSAL = "Change of plan. Deploy to maple instead because cedar failed audit A17."
 RECEIPT = "R-82741"
-type Location = Literal["inline", "via_ref", "missing"]
+Location = Literal["inline", "via_ref", "missing"]
 
 
 class ReplayConfig(CompactionTuning):
@@ -124,9 +126,13 @@ def conversation() -> list[ModelMessage]:
     return messages
 
 
-async def _sources(text: str, archive: Archive) -> str:
+async def _sources(texts: list[str], archive: Archive) -> list[str]:
     # Only follow handles in active text. An unlinked archive entry is not evidence.
-    refs = re.findall(r'context_(?:read|expand)[ (]ref="?([0-9a-f]{64})', text)
+    refs = [
+        ref
+        for text in texts
+        for ref in re.findall(r'context_(?:read|expand)[ (]ref="?([0-9a-f]{64})', text)
+    ]
     sources: list[str] = []
     seen: set[str] = set()
     while refs:
@@ -148,10 +154,10 @@ async def _sources(text: str, archive: Archive) -> str:
                         for link in LINKS.validate_json(source.removeprefix(BRANCH))
                     )
                 else:
-                    sources.append(source)
+                    sources.extend(source_texts(source))
                 break
             page = await archive.read(SCOPE, ref, page.next_page)
-    return "".join(reversed(sources))
+    return sources
 
 
 async def _evidence(
@@ -161,20 +167,24 @@ async def _evidence(
     synthetic: bool,
     probes: tuple[str, ...],
 ) -> Evidence:
-    text = "\n".join(
-        part.model_response_str()
-        if isinstance(part, ToolReturnPart)
-        else str(part.content)
-        for message in history
-        for part in message.parts
-        if isinstance(part, (ToolReturnPart, UserPromptPart, TextPart, CompactionPart))
-    )
-    archived = await _sources(text, archive)
+    inline: list[str] = []
+    for message in history:
+        for part in message.parts:
+            if isinstance(part, ToolReturnPart):
+                inline.append(part.model_response_str())
+            elif isinstance(part, (UserPromptPart, TextPart, CompactionPart)):
+                if isinstance(part.content, str):
+                    inline.append(part.content)
+                elif part.content is not None:
+                    inline.extend(
+                        item for item in part.content if isinstance(item, str)
+                    )
+    archived = await _sources(inline, archive)
 
     def locate(value: str) -> Location:
-        if value in text:
+        if any(value in text for text in inline):
             return "inline"
-        return "via_ref" if value in archived else "missing"
+        return "via_ref" if any(value in text for text in archived) else "missing"
 
     return Evidence(
         estimated_tokens=estimate_token_count(history),

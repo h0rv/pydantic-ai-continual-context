@@ -17,6 +17,7 @@ from pydantic_ai.messages import (
     ToolReturnPart,
     UserPromptPart,
 )
+from pydantic_ai.tools import AgentDepsT as Deps
 from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai_harness.compaction import ClearToolResults
 
@@ -50,14 +51,14 @@ def protected_tail(messages: list[ModelMessage], keep_turns: int) -> int:
     return starts[-keep_turns - 1] if len(starts) > keep_turns else 0
 
 
-def _scope[Deps](ctx: RunContext[Deps]) -> Scope:
+def _scope(ctx: RunContext[Deps]) -> Scope:
     if not ctx.conversation_id:
         raise ValueError("Recoverable compaction requires a conversation ID")
     return Scope(ctx.conversation_id, ctx.user_id)
 
 
 @dataclass(kw_only=True)
-class RecoverableToolResults[Deps](AbstractCapability[Deps]):
+class RecoverableToolResults(AbstractCapability[Deps]):
     """Keep tool calls in order and replace older results with readable references."""
 
     archive: Archive
@@ -126,7 +127,7 @@ class RecoverableToolResults[Deps](AbstractCapability[Deps]):
         return archive_toolset(self.archive)
 
 
-def archive_toolset[Deps](archive: Archive) -> FunctionToolset[Deps]:
+def archive_toolset(archive: Archive) -> FunctionToolset[Deps]:
     async def context_read(
         ctx: RunContext[Deps], ref: ContentRef, page: NonNegativeInt = 0
     ) -> Page | None:
