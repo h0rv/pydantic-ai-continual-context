@@ -12,9 +12,13 @@ dependencies = [
 requires = ["uv_build>=0.14.0,<0.15.0"]
 build-backend = "uv_build"
 
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
+
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
     "ruff>=0.17.8",
     "ty>=1.5.0",
 ]
