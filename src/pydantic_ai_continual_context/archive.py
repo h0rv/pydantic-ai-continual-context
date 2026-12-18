@@ -2,15 +2,30 @@
 
 import asyncio
 import sqlite3
-from collections.abc import Generator, Mapping
+from collections.abc import Generator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
-from typing import Protocol
+from typing import Annotated, Protocol
+
+from pydantic import BaseModel, Field, NonNegativeInt
+from pydantic.dataclasses import dataclass as validated
+
+type ContentRef = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 
-@dataclass(frozen=True, slots=True)
+class ArchiveEntry(BaseModel, frozen=True, extra="forbid", strict=True):
+    """Only text is writable. The reference is always derived from the content."""
+
+    text: str
+
+    @property
+    def ref(self) -> str:
+        return reference(self.text)
+
+
+@validated(frozen=True, slots=True)
 class Scope:
     conversation_id: str
     user_id: str | None = None
@@ -20,18 +35,20 @@ class Scope:
             raise ValueError("A conversation ID is required")
 
 
-@dataclass(frozen=True, slots=True)
+@validated(frozen=True, slots=True)
 class Page:
     text: str
-    next_page: int | None
+    next_page: NonNegativeInt | None
 
 
 class Archive(Protocol):
     """A successful write must make every output readable before it returns."""
 
-    async def save(self, scope: Scope, outputs: Mapping[str, str]) -> None: ...
+    async def save(self, scope: Scope, outputs: Sequence[ArchiveEntry]) -> None: ...
 
     async def read(self, scope: Scope, ref: str, page: int = 0) -> Page | None: ...
+
+    async def delete(self, scope: Scope) -> None: ...
 
 
 def reference(text: str) -> str:
@@ -39,7 +56,7 @@ def reference(text: str) -> str:
 
 
 # Fixed on-disk format. Paging by characters avoids splitting UTF-8 sequences.
-_PAGE_SIZE = 4096
+PAGE_SIZE = 4096
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,20 +89,19 @@ class SQLiteArchive:
             with db:
                 yield db
 
-    async def save(self, scope: Scope, outputs: Mapping[str, str]) -> None:
-        await asyncio.to_thread(self._save, scope, outputs)
+    async def save(self, scope: Scope, outputs: Sequence[ArchiveEntry]) -> None:
+        await asyncio.to_thread(self._save, scope, tuple(outputs))
 
-    def _save(self, scope: Scope, outputs: Mapping[str, str]) -> None:
+    def _save(self, scope: Scope, outputs: Sequence[ArchiveEntry]) -> None:
         with self._connect() as db:
-            for ref, text in outputs.items():
-                if ref != reference(text):
-                    raise ValueError("Output does not match its reference")
+            for entry in outputs:
+                ref, text = entry.ref, entry.text
                 db.executemany(
                     """INSERT INTO context_pages VALUES (?, ?, ?, ?, ?)
                        ON CONFLICT DO NOTHING""",
                     (
-                        (*_key(scope), ref, i // _PAGE_SIZE, text[i : i + _PAGE_SIZE])
-                        for i in range(0, max(1, len(text)), _PAGE_SIZE)
+                        (*_key(scope), ref, i // PAGE_SIZE, text[i : i + PAGE_SIZE])
+                        for i in range(0, max(1, len(text)), PAGE_SIZE)
                     ),
                 )
 
@@ -97,14 +113,14 @@ class SQLiteArchive:
     def _read(self, scope: Scope, ref: str, page: int) -> Page | None:
         with self._connect() as db:
             rows = db.execute(
-                """SELECT body FROM context_pages
+                """SELECT page, body FROM context_pages
                    WHERE user_id=? AND conversation_id=? AND ref=? AND page>=?
                    ORDER BY page LIMIT 2""",
                 (*_key(scope), ref, page),
             ).fetchall()
-        if not rows:
+        if not rows or rows[0][0] != page:
             return None
-        return Page(rows[0][0], page + 1 if len(rows) == 2 else None)
+        return Page(rows[0][1], page + 1 if len(rows) == 2 else None)
 
     async def delete(self, scope: Scope) -> None:
         """Remove the archive for a conversation when its history is deleted."""

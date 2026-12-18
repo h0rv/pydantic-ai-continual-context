@@ -1,0 +1,45 @@
+# Store tool output in PostgreSQL
+
+Install the `postgres` extra with `uv add 'pydantic-ai-continual-context[postgres]'`. In a checkout, run `uv sync --extra postgres` instead.
+
+Your application owns the asyncpg pool. Keep it open while the agent can save or read results.
+
+```python
+import asyncpg
+
+from pydantic_ai_continual_context.capability import RecoverableToolResults
+from pydantic_ai_continual_context.postgres import PostgresArchive
+
+
+async def configure(pool: asyncpg.Pool) -> RecoverableToolResults:
+    archive = PostgresArchive(pool)
+    await archive.create_schema()
+    return RecoverableToolResults(archive=archive)
+```
+
+`create_schema()` creates the `context_pages` table in the current PostgreSQL schema. You can call it more than once. If you run it during deployment, the application role only needs schema usage and permission to select, insert and delete rows. Use the same trusted `search_path` on every connection. The archive does not create tables during reads or writes.
+
+`await archive.save(scope, outputs)` accepts a `Sequence[ArchiveEntry]`. Each frozen Pydantic model computes its own `ref` from the SHA256 digest of its text. The whole batch commits together or rolls back. PostgreSQL serializes saves and deletes for the same scope with a transaction advisory lock. A repeated save leaves existing pages unchanged.
+
+To save and read an entry directly, use the same scope for both calls.
+
+```python
+from pydantic_ai_continual_context.archive import ArchiveEntry, Scope
+
+scope = Scope(conversation_id="reports", user_id="sam")
+entry = ArchiveEntry(text="Report submitted")
+await archive.save(scope, (entry,))
+page = await archive.read(scope, entry.ref)
+```
+
+`await archive.read(scope, ref, page=0)` returns a `Page` or `None` if that exact page is missing. Pages contain up to 4,096 characters. The archive stores UTF8 bytes in `bytea` columns so it can preserve NUL characters. This is not encryption. Restrict database access and protect backups.
+
+Authorize the user and conversation IDs in the application. An anonymous user and a user with an empty ID have separate archives. When you retire a conversation, stop its writers before calling `await archive.delete(scope)`. A later save can recreate deleted pages.
+
+## Run the database tests
+
+Set `CONTINUAL_CONTEXT_TEST_POSTGRES_DSN` to an asyncpg connection URL for a disposable test database. The test role needs permission to create schemas. Each test creates a separate schema and drops it when the test ends. Without this variable, the tests skip without connecting.
+
+```sh
+uv run --extra postgres pytest -q tests/test_postgres.py
+```

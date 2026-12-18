@@ -1,10 +1,12 @@
 import asyncio
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 
 from pydantic_ai_continual_context import Page, Scope, SQLiteArchive
-from pydantic_ai_continual_context.archive import reference
+from pydantic_ai_continual_context.archive import ArchiveEntry, reference
 
 pytestmark = pytest.mark.asyncio
 
@@ -17,7 +19,9 @@ async def test_concurrent_replay_and_paging(tmp_path: Path) -> None:
     async with asyncio.TaskGroup() as group:
         for i in range(75):
             group.create_task(
-                SQLiteArchive(path).save(scope, {ref: text, reference(str(i)): str(i)})
+                SQLiteArchive(path).save(
+                    scope, [ArchiveEntry(text=text), ArchiveEntry(text=str(i))]
+                )
             )
     archive = SQLiteArchive(path)
     for i in range(75):
@@ -35,7 +39,7 @@ async def test_scope_and_deletion(tmp_path: Path) -> None:
     owner = Scope("chat", "sam")
     anon = Scope("chat")
     for scope in (owner, anon):
-        await archive.save(scope, {ref: "same"})
+        await archive.save(scope, [ArchiveEntry(text="same")])
     for other in (Scope("chat", "lee"), Scope("other", "sam"), Scope("chat", "")):
         assert await archive.read(other, ref) is None
     await archive.delete(owner)
@@ -47,6 +51,12 @@ async def test_invalid_batch_rolls_back_every_page(tmp_path: Path) -> None:
     archive = SQLiteArchive(tmp_path / "archive.db")
     scope = Scope("conversation")
     ref = reference("valid")
-    with pytest.raises(ValueError, match="reference"):
-        await archive.save(scope, {ref: "valid", "wrong": "invalid"})
+    await archive.save(scope, [])
+    with closing(sqlite3.connect(archive.path)) as db, db:
+        db.execute("""CREATE TRIGGER reject_entry BEFORE INSERT ON context_pages
+                   WHEN NEW.body = 'invalid' BEGIN SELECT RAISE(ABORT, 'rejected'); END""")
+    with pytest.raises(sqlite3.IntegrityError, match="rejected"):
+        await archive.save(
+            scope, [ArchiveEntry(text="valid"), ArchiveEntry(text="invalid")]
+        )
     assert await archive.read(scope, ref) is None
