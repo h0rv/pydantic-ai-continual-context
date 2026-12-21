@@ -30,12 +30,30 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: '0.14.0'
-      - run: uv sync --locked --all-extras
-      - run: uv run --no-sync ruff format --check
-      - run: uv run --no-sync ruff check
-      - run: uv run --no-sync ty check
-      - run: uv run --no-sync pytest -q
+      - name: Check each library in its own environment
         env:
           CONTINUAL_CONTEXT_TEST_POSTGRES_DSN: postgresql://postgres:test-only@localhost:5432/postgres
-      - run: uv build
-      - run: uv run --isolated --no-project --with dist/*.whl python -m pydantic_ai_continual_context.replay
+        run: |
+          for project in pkgs/*/pyproject.toml; do
+            (
+              cd "$(dirname "$project")"
+              uv sync --locked --all-extras
+              uv run --no-sync ruff format --check
+              uv run --no-sync ruff check
+              uv run --no-sync ty check
+              uv run --no-sync pytest -q
+              uv build
+            )
+          done
+      - name: Run the integration suite with the shared lock
+        run: |
+          uv sync --locked
+          uv run --no-sync ruff format --check tests
+          uv run --no-sync ruff check tests
+          uv run --no-sync ty check tests
+          uv run --no-sync pytest -q
+      - name: Test the wheels without optional dependencies
+        run: |
+          uv run --isolated --no-project --with pkgs/context-management/dist/*.whl python -m pydantic_ai_context_management.replay
+          uv run --isolated --no-project --with pkgs/goals/dist/*.whl python -c 'import pydantic_ai_goals'
+          uv run --isolated --no-project --with pkgs/multiplayer/dist/*.whl python -c 'import pydantic_ai_multiplayer'

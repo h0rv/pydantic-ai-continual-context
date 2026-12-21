@@ -1,73 +1,46 @@
-# Pydantic AI Continual Context
+# Pydantic AI Bots
 
-This Pydantic AI Harness capability lets agents retrieve earlier tool results without repeating an action. For example, an agent can look up a receipt without submitting the report again.
+Three independent Python libraries for agents that work across sessions. You can use any one of them without Pax. This repository does not run a bot service or schedule work.
 
-By default, the capability saves older results in SQLite and replaces them with references. The agent can call `context_read` to retrieve the original text. Compaction requires no extra model calls in this mode.
+| Library | When to use it | Storage |
+| --- | --- | --- |
+| [Context management](pkgs/context-management/) | Let an agent recover an earlier result without repeating the action. | `Archive` supports SQLite, PostgreSQL, local files, S3 and GCS. |
+| [Multiplayer](pkgs/multiplayer/) | Let several people contribute attributed messages to a conversation. Reject replies based on an outdated revision. | Supply a Pydantic AI `ConversationStore` and your application's `AccessPolicy`. |
+| [Goals](pkgs/goals/) | Keep an objective across runs. Pause it, cancel it or verify a run against it with Harness `Goal`. | Supply a dedicated Harness `MemoryStore` with version checks. |
 
-## Use with Pydantic AI
+Start with the [Harness and Pax catalog](docs/catalog.md) to see what you can use directly. For example, `WorkLog` may be enough if you only want to look up earlier tool results. Use `Planning` if all you need is a saved checklist.
 
-Install from GitHub with Python 3.11 or newer.
+## Install one library
+
+Use Python 3.11 or newer. Choose the package directory in the Git URL.
 
 ```sh
-uv add git+https://github.com/h0rv/pydantic-ai-continual-context.git
+uv add 'git+https://github.com/h0rv/pydantic-ai-bots.git#subdirectory=pkgs/goals'
 ```
-
-Add one capability to your agent.
 
 ```python
-from pathlib import Path
+from pydantic_ai_harness.memory import SqliteMemoryStore
+from pydantic_ai_goals import Goals
 
-from pydantic_ai import Agent
-from pydantic_ai_continual_context import continual_context
-
-agent = Agent(
-    name="reports",
-    capabilities=[continual_context(archive=Path.home() / "reports.sqlite3")],
-)
+goals = Goals(SqliteMemoryStore(database="goals.db"), scope="reports")
 ```
 
-Supply your model and tools as usual. Save the conversation separately. Reuse the same `conversation_id` and `user_id` when you resume it, or the references will not resolve.
+See the [handoff test](tests/test_handoff.py) for a complete example. A reviewer can ask for confirmation without seeing a private receipt. The application checks the receipt and records completion. A worker with an outdated copy of the goal cannot reopen it after a restart.
 
-## Use with Pax
+## Pax
 
-From a checkout, run `uv run --extra pax pax`. Enter these commands in Pax:
-
-```text
-/plugins disable compaction
-/plugins add continual_context pydantic_ai_continual_context.pax
-/plugins configure continual_context
-```
-
-The plugin works in ordinary sessions. The web orchestrator still uses its own sliding window. See [Pax setup and removal](docs/pax.md).
-
-## Choose a strategy
-
-Pass `strategy` to `continual_context`. Start with `recoverable` if tool results take up most of your context.
-
-| Strategy | What the agent keeps |
-| --- | --- |
-| `recoverable` (default) | The dialogue and tool calls stay intact. The agent keeps the last three results and can retrieve older ones. |
-| [`transparent`](docs/transparent.md) | The agent keeps the exact dialogue but replaces older tool exchanges with short descriptions and references. |
-| [`lcm`](docs/lcm.md) | The agent keeps recent turns and summaries it can expand to read the original text. You must supply a `summary_model`. |
-| `native` | The Harness keeps a sliding window and discards older history without archiving it. Use this for comparison. |
-
-Compaction starts at `threshold_tokens` (32,000 by default). This is a trigger, not a hard limit. Use the [replay tool](docs/replay.md) to compare strategies on the same conversation before you switch.
-
-## Storage and privacy
-
-Pass a `Path` for SQLite. See the setup guides for [local files and cloud storage](docs/objects.md) and [PostgreSQL](docs/postgres.md). Keep the archive private and outside the agent's workspace. Your application must authorize access to each conversation. The library does not redact or encrypt the text.
-
-## Design references
-
-[LCM: Lossless Context Management](https://arxiv.org/abs/2605.04050) describes how to link summaries to the original messages. Our `lcm` strategy uses that approach. [lossless-claw](https://github.com/Martian-Engineering/lossless-claw) implements it for OpenClaw.
-
-[Wait... what was I doing?](https://arxiv.org/abs/2611.38421) compares compaction methods in Pi. We adapted its approach to keeping dialogue intact for `transparent`.
-
-[Useful Memories Become Faulty When Continuously Updated by LLMs](https://arxiv.org/abs/2605.12978) reports that repeated rewrites can make memory less useful. We keep the original text so the agent can check a summary against its source.
+The [context plugin](pkgs/context-management/docs/pax.md) works in ordinary Pax sessions. The web orchestrator still uses its own compaction settings. A host can register the [multiplayer command](pkgs/multiplayer/#pax) for one authenticated person. Sharing posts does not grant access to a terminal or archived tool results.
 
 ## Development
 
+Each directory under `pkgs/` is a standalone uv project with its own `pyproject.toml`, environment and lockfile. The root project has a separate shared lock for testing the three local libraries together. It does not publish a combined package.
+
 ```sh
+# Run the integration test from the repository root.
+uv run --locked pytest -q
+
+# Check a library in isolation.
+cd pkgs/context-management
 uv sync --locked --all-extras
 uv run --no-sync pytest -q
 uv run --no-sync ruff check
@@ -76,4 +49,8 @@ uv run --no-sync ty check
 uv build
 ```
 
-Set `CONTINUAL_CONTEXT_TEST_POSTGRES_DSN` to run the database tests against a disposable PostgreSQL database. Cloud tests use SDK stubs. Tests need no model credentials.
+After changing a library's dependencies, run `uv lock` in that library and again at the root. CI tests each project separately on Python 3.11 through 3.15. The [replay guide](pkgs/context-management/docs/replay.md) explains how to compare compaction strategies offline.
+
+## Moving from continual context
+
+Replace `pydantic_ai_continual_context.continual_context` with `pydantic_ai_context_management.context_management`. Reinstall from `pkgs/context-management` rather than the repository root. Existing archive keys and storage paths are unchanged. Pax users should follow the [plugin migration steps](pkgs/context-management/docs/pax.md).

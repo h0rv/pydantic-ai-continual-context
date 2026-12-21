@@ -1,0 +1,48 @@
+[project]
+name = "pydantic-ai-context-management"
+version = "0.1.0"
+description = "A Pydantic AI Harness capability for context compaction and retrieval."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.14.4",
+    "pydantic-ai-harness>=0.83.0",
+    "pydantic-ai-slim>=2.83.0",
+]
+
+[project.optional-dependencies]
+postgres = [
+    "asyncpg>=0.32.0",
+]
+pax = [
+    "pydantic-ai-pax>=0.83.0",
+]
+s3 = [
+    "boto3>=1.45.3",
+]
+gcs = [
+    "google-cloud-storage>=3.18.2",
+]
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[tool.ruff.lint]
+extend-select = ["I", "TID252", "B", "UP", "ANN401"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
+
+[dependency-groups]
+dev = [
+    "asyncpg-stubs>=0.32.0",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.8",
+    "ty>=1.5.0",
+    "types-boto3-s3>=1.44.6",
+]
